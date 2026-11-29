@@ -3,15 +3,16 @@
 An AI agent that reads job postings every morning, blocks the scams, and sends you only the
 jobs that fit your CV, each with the reasons it fits.
 
-> **Status: Phase 1 of 8.** Reads LinkedIn job-alert emails from Gmail, dedupes them and runs
-> the rule-based scam check. The LLM stages and the dashboard come next (see the roadmap).
+> **Status: Phase 1b of 8.** Reads LinkedIn job-alert emails from Gmail, dedupes them, runs the
+> rule-based scam check and remembers every job, so each one is processed once. The LLM stages
+> and the dashboard come next (see the roadmap).
 
 ## How it works
 
 ```
-sources ─► collect ─► dedupe ─► scam check ─► extract ─► fit score ─► digest
-(Gmail alerts,                  (rules, then   (LLM ->     (vs. your CV,
- company APIs)                   LLM)           schema)     with evidence)
+sources ─► collect ─► dedupe ─► skip known ─► scam check ─► extract ─► fit score ─► save ─► digest
+(Gmail alerts,                  (database)     (rules,       (LLM ->    (vs. your CV,
+ company APIs)                                  then LLM)     schema)    with evidence)
 ```
 
 Every value the LLM produces records where it came from: **observed** in the text, **inferred**,
@@ -83,7 +84,30 @@ publishing status to *In production* (fine for personal use).
 allows reading the whole mailbox. The code only ever requests messages matching
 `from:jobalerts-noreply@linkedin.com newer_than:2d` (change it with `JOBRADAR_GMAIL_QUERY`).
 
+## Saved jobs
+
+Every run saves its jobs to `jobradar.db` (a local SQLite file, git-ignored). The next run skips
+jobs and emails it has already processed, so you only see what's new.
+
+```bash
+uv run jobradar jobs                    # latest 30 saved jobs
+uv run jobradar jobs --status low_info  # only jobs still missing a description
+```
+
+Delete `jobradar.db` to start fresh. The dry run never touches it.
+
 ## Design decisions
+
+- **Each job is processed once.** A job is recognised across runs by its source id, by any id it
+  was merged with, or by a fuzzy same-company match. Re-sightings only update `last_seen`. The
+  one exception: if a job we only knew by title comes back *with* a description, it goes through
+  the pipeline again, because now it can actually be scored.
+- **Emails are marked as read only after their jobs are saved.** A crash mid-run means those
+  emails are retried, never lost. A download failure is retried next run; an email that
+  downloads but contains no jobs is not, since re-reading it won't help.
+- **Gmail downloads are batched** (25 emails per HTTP request) instead of one request per email.
+- **One schema, two databases.** SQLite locally, Postgres in the cloud; nothing in the code
+  changes except the connection URL.
 
 - **Parse HTML first, plain text as a fallback.** The HTML has the workplace type ("Remote");
   the plain text doesn't. If LinkedIn changes the HTML, the plain-text parser still works, and
@@ -114,7 +138,7 @@ allows reading the whole mailbox. The code only ever requests messages matching
 |---|---|---|
 | 0 | Skeleton, models, dedupe, rule-based scam check, tests, Docker, CI | ✅ |
 | 1 | Gmail source: parse LinkedIn alert emails into leads | ✅ |
-| 1b | Store jobs in Postgres so each job is processed once across runs | |
+| 1b | Save jobs between runs (SQLite, Postgres-ready); skip read emails; batched Gmail | ✅ |
 | 2 | LLM extraction to a schema (observed/inferred); enrich low-info leads from company APIs | |
 | 3 | LLM scam layer for subtle cases | |
 | 4 | Fit scoring against your CV, every reason backed by a CV line | |

@@ -21,6 +21,7 @@ from jobradar.pipeline import run
 from jobradar.sources import SampleSource
 from jobradar.sources.gmail import GmailSource, build_service
 from jobradar.sources.linkedin_email import parse_alert_email
+from jobradar.store import Store
 
 _LABEL = {
     JobStatus.DIGEST: "DIGEST",
@@ -49,16 +50,37 @@ def _print_report(report: RunReport) -> None:
                 print(f"               x {flag.message}")
 
     print(
-        f"\n{len(report.jobs)} unique jobs · {report.count(JobStatus.BLOCKED)} blocked · "
+        f"\n{len(report.jobs)} new jobs · {report.known_jobs} already seen · "
+        f"{report.count(JobStatus.BLOCKED)} blocked · "
         f"{report.count(JobStatus.LOW_INFO)} need a manual check\n"
     )
 
 
-def _gmail_source(settings: Settings, interactive: bool = False) -> GmailSource:
+def _gmail_source(
+    settings: Settings, store: Store | None = None, interactive: bool = False
+) -> GmailSource:
     service = build_service(
         settings.gmail_credentials_path, settings.gmail_token_path, interactive=interactive
     )
-    return GmailSource(service, settings.gmail_query, settings.gmail_max_messages)
+    return GmailSource(
+        service,
+        settings.gmail_query,
+        settings.gmail_max_messages,
+        is_seen=store.message_seen if store else (lambda _id: False),
+    )
+
+
+def _print_jobs(store: Store, status: JobStatus | None, limit: int) -> None:
+    for job in store.list_jobs(status, limit):
+        lead = job.lead
+        place = ", ".join(filter(None, [lead.location, lead.workplace]))
+        print(
+            f"  [{_LABEL[job.status]:<8}] {lead.title} | {lead.company} ({place})  {lead.url or ''}"
+        )
+    counts = store.count_jobs()
+    total = sum(counts.values())
+    summary = ", ".join(f"{n} {s}" for s, n in sorted(counts.items()))
+    print(f"\n{total} jobs saved ({summary})" if total else "\nNo jobs saved yet.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -76,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("auth", help="Log in to Gmail once and save token.json")
 
+    jobs_p = sub.add_parser("jobs", help="List jobs saved by earlier runs")
+    jobs_p.add_argument("--status", choices=[s.value for s in JobStatus])
+    jobs_p.add_argument("--limit", type=int, default=30)
+
     eml_p = sub.add_parser("parse-eml", help="Parse a downloaded LinkedIn alert email")
     eml_p.add_argument("file", type=Path)
     eml_p.add_argument("--json", action="store_true")
@@ -88,7 +114,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Gmail connected. Token saved to {settings.gmail_token_path}")
         return 0
 
+    if args.command == "jobs":
+        status = JobStatus(args.status) if args.status else None
+        _print_jobs(Store(settings.database_url), status, args.limit)
+        return 0
+
     if args.command == "parse-eml":
+        if not args.file.is_file():
+            print(f"File not found: {args.file}", file=sys.stderr)
+            print("Tip: put the path in quotes if it contains spaces.", file=sys.stderr)
+            return 2
         leads = parse_alert_email(args.file.read_bytes())
         if args.json:
             print(json.dumps([lead.model_dump(mode="json") for lead in leads], indent=2))
@@ -99,13 +134,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\n{len(leads)} jobs found")
         return 0 if leads else 1
 
-    # run
+    # run: the dry run uses a throwaway in-memory database and never touches jobradar.db
+    store = None if args.dry_run else Store(settings.database_url)
     try:
-        source = SampleSource() if args.dry_run else _gmail_source(settings)
+        source = SampleSource() if args.dry_run else _gmail_source(settings, store)
     except (RuntimeError, FileNotFoundError) as err:
         print(err, file=sys.stderr)
         return 2
-    report = run([source], settings)
+    report = run([source], settings, store)
     if args.json:
         print(report.model_dump_json(indent=2))
     else:

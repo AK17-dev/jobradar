@@ -26,6 +26,9 @@ class Settings(BaseSettings):
         0.88, ge=0, le=1, description="How similar two leads must be to count as the same job"
     )
 
+    # Phase 1b: storage. SQLite file by default; a postgresql:// URL works too (Phase 5).
+    database_url: str = "sqlite:///jobradar.db"
+
     # Phase 1: Gmail (both files hold secrets and are git-ignored)
     gmail_credentials_path: Path = Path("credentials.json")
     gmail_token_path: Path = Path("token.json")
@@ -36,7 +39,6 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
-    database_url: str | None = None
 
 
 def get_settings() -> Settings:

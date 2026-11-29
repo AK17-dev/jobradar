@@ -7,3 +7,5 @@ __pycache__/
 # Gmail OAuth files (Phase 1) must never be committed
 credentials.json
 token.json
+# Local job database (Phase 1b)
+jobradar.db

@@ -59,6 +59,7 @@ def build_service(credentials_path: Path, token_path: Path, interactive: bool = 
 
 class GmailSource:
     name = "gmail"
+    batch_size = 25  # Gmail recommends small batches to avoid rate-limit errors
 
     def __init__(
         self,
@@ -66,14 +67,20 @@ class GmailSource:
         query: str = DEFAULT_QUERY,
         max_messages: int = 50,
         parser: Callable[[bytes], list[Lead]] = parse_alert_email,
+        is_seen: Callable[[str], bool] = lambda _id: False,
     ) -> None:
         self.service = service
         self.query = query
         self.max_messages = max_messages
         self.parser = parser
+        self.is_seen = is_seen
         self.failed: list[str] = []  # message ids we could not parse
+        self.skipped = 0  # messages already processed by an earlier run
+        # message id -> number of leads found; the pipeline marks these as read after saving
+        self.processed_ids: dict[str, int] = {}
 
     def _message_ids(self) -> list[str]:
+        """New message ids matching the query, newest first, up to max_messages."""
         ids: list[str] = []
         page_token = None
         while len(ids) < self.max_messages:
@@ -83,29 +90,77 @@ class GmailSource:
                 .list(userId="me", q=self.query, pageToken=page_token, maxResults=50)
                 .execute()
             )
-            ids.extend(m["id"] for m in resp.get("messages", []))
+            for m in resp.get("messages", []):
+                if self.is_seen(m["id"]):
+                    self.skipped += 1
+                else:
+                    ids.append(m["id"])
             page_token = resp.get("nextPageToken")
             if not page_token:
                 break
         return ids[: self.max_messages]
 
+    def _get_one(self, msg_id: str) -> str:
+        return (
+            self.service.users()
+            .messages()
+            .get(userId="me", id=msg_id, format="raw")
+            .execute()["raw"]
+        )
+
+    def _get_raw(self, ids: list[str]) -> dict[str, str | Exception]:
+        """Download messages in batches (one HTTP request per batch, not per email).
+
+        Anything that fails inside a batch (usually rate limiting) is retried once on its own.
+        """
+        results: dict[str, str | Exception] = {}
+
+        def on_result(request_id: str, response: Any, exception: Exception | None) -> None:
+            results[request_id] = exception if exception else response["raw"]
+
+        for i in range(0, len(ids), self.batch_size):
+            batch = self.service.new_batch_http_request(callback=on_result)
+            for msg_id in ids[i : i + self.batch_size]:
+                batch.add(
+                    self.service.users().messages().get(userId="me", id=msg_id, format="raw"),
+                    request_id=msg_id,
+                )
+            batch.execute()
+
+        for msg_id in ids:
+            if isinstance(results.get(msg_id), Exception) or msg_id not in results:
+                try:
+                    results[msg_id] = self._get_one(msg_id)
+                except Exception as err:
+                    results[msg_id] = err
+        return results
+
     def fetch(self) -> list[Lead]:
+        ids = self._message_ids()
+        raws = self._get_raw(ids) if ids else {}
         leads: list[Lead] = []
-        for msg_id in self._message_ids():
-            msg = (
-                self.service.users().messages().get(userId="me", id=msg_id, format="raw").execute()
-            )
-            try:
-                raw = base64.urlsafe_b64decode(msg["raw"])
-                found = self.parser(raw)
-            except Exception:  # one bad email must not stop the run
-                log.exception("Could not parse Gmail message %s", msg_id)
+        for msg_id in ids:
+            raw = raws[msg_id]
+            if isinstance(raw, Exception):
+                # Download failed (network, rate limit): not marked, so the next run retries it.
+                log.warning("Could not download Gmail message %s: %s", msg_id, raw)
                 self.failed.append(msg_id)
                 continue
+            found: list[Lead] = []
+            try:
+                found = self.parser(base64.urlsafe_b64decode(raw))
+            except Exception:  # one bad email must not stop the run
+                log.exception("Could not parse Gmail message %s", msg_id)
             if not found:
                 self.failed.append(msg_id)
+            # Downloaded = marked, even with 0 jobs: re-reading an unparseable email won't help.
+            self.processed_ids[msg_id] = len(found)
             leads.extend(found)
         log.info(
-            "Gmail: %d leads from query %r (%d failed)", len(leads), self.query, len(self.failed)
+            "Gmail: %d leads from %d new emails (%d already processed, %d failed)",
+            len(leads),
+            len(ids),
+            self.skipped,
+            len(self.failed),
         )
         return leads

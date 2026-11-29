@@ -8,7 +8,14 @@ from jobradar.sources import SampleSource
 def test_dry_run_on_sample_data():
     report = run([SampleSource()], Settings())
 
-    assert [t.stage for t in report.timings] == ["collect", "dedupe", "scam_check", "decide"]
+    assert [t.stage for t in report.timings] == [
+        "collect",
+        "dedupe",
+        "skip_known",
+        "scam_check",
+        "decide",
+        "save",
+    ]
     assert report.timings[0].items_out == 6
     assert len(report.jobs) == 5  # the EPE Full Stack role appears twice
 
@@ -24,7 +31,7 @@ def test_dry_run_on_sample_data():
 def test_cli_dry_run(capsys):
     assert main(["run", "--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "5 unique jobs · 1 blocked · 1 need a manual check" in out
+    assert "5 new jobs · 0 already seen · 1 blocked · 1 need a manual check" in out
 
 
 def test_live_run_without_gmail_login_fails_cleanly(tmp_path, monkeypatch, capsys):
@@ -39,3 +46,20 @@ def test_cli_parse_eml(capsys):
     fixture = Path(__file__).parent / "fixtures" / "linkedin_alert_digest.eml"
     assert main(["parse-eml", str(fixture)]) == 0
     assert "6 jobs found" in capsys.readouterr().out
+
+
+def test_parse_eml_missing_file_gives_a_clear_message(capsys):
+    assert main(["parse-eml", "no-such-file.eml"]) == 2
+    assert "File not found" in capsys.readouterr().err
+
+
+def test_dry_run_does_not_create_a_database(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["run", "--dry-run"]) == 0
+    assert not (tmp_path / "jobradar.db").exists()
+
+
+def test_jobs_command_on_empty_database(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert main(["jobs"]) == 0
+    assert "No jobs saved yet." in capsys.readouterr().out

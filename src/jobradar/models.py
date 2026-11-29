@@ -113,7 +113,8 @@ class RunReport(BaseModel):
     started_at: datetime
     finished_at: datetime
     timings: list[StageTiming]
-    jobs: list[ProcessedJob]
+    jobs: list[ProcessedJob]  # new (or upgraded) jobs processed in this run
+    known_jobs: int = 0  # leads skipped because an earlier run already processed them
 
     def count(self, status: JobStatus) -> int:
         return sum(1 for j in self.jobs if j.status == status)
