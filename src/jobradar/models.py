@@ -35,6 +35,8 @@ class Lead(BaseModel):
     title: str
     company: str
     location: str = ""
+    workplace: str | None = None  # "remote", "hybrid", "on-site", or None if unknown
+    tags: list[str] = Field(default_factory=list)  # e.g. "Easy Apply", "Actively recruiting"
     url: HttpUrl | None = None
     description: str | None = None  # full text, if the source gives it
     received_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

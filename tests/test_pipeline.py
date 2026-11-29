@@ -27,5 +27,15 @@ def test_cli_dry_run(capsys):
     assert "5 unique jobs · 1 blocked · 1 need a manual check" in out
 
 
-def test_cli_refuses_live_run_until_phase_1():
+def test_live_run_without_gmail_login_fails_cleanly(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)  # no token.json here
     assert main(["run"]) == 2
+    assert "jobradar auth" in capsys.readouterr().err
+
+
+def test_cli_parse_eml(capsys):
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "linkedin_alert_digest.eml"
+    assert main(["parse-eml", str(fixture)]) == 0
+    assert "6 jobs found" in capsys.readouterr().out

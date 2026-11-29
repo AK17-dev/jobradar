@@ -3,9 +3,8 @@
 An AI agent that reads job postings every morning, blocks the scams, and sends you only the
 jobs that fit your CV, each with the reasons it fits.
 
-> **Status: Phase 0 of 8.** The pipeline skeleton, dedupe and rule-based scam check work on
-> sample data. Live sources, the LLM stages and the dashboard are built in later phases (see
-> the roadmap below).
+> **Status: Phase 1 of 8.** Reads LinkedIn job-alert emails from Gmail, dedupes them and runs
+> the rule-based scam check. The LLM stages and the dashboard come next (see the roadmap).
 
 ## How it works
 
@@ -48,7 +47,53 @@ Jobs
   [UNSCORED] Junior Frontend Developer | Small Studio  scam 30%
 ```
 
+## Connect Gmail (Phase 1)
+
+JobRadar reads your LinkedIn job-alert emails with **read-only** access. Setup takes about
+10 minutes, once.
+
+1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a project
+   (any name, e.g. `jobradar`).
+2. **APIs & Services → Library →** search **Gmail API → Enable**.
+3. **OAuth consent screen** (may be called *Google Auth Platform*): choose **External**, fill in
+   the app name and your email, then under **Audience / Test users** add your own Gmail address.
+4. **Credentials / Clients → Create client → Desktop app.** Download the JSON and save it in
+   the project folder as `credentials.json`.
+5. Log in once:
+   ```bash
+   uv run jobradar auth
+   ```
+   A browser opens. Google warns that the app isn't verified: that's expected for your own
+   app, so click **Continue** and allow read access. This saves `token.json`.
+6. Run it on your real inbox:
+   ```bash
+   uv run jobradar run
+   ```
+
+`credentials.json` and `token.json` are secrets and are git-ignored. **Never commit them.**
+
+While the consent screen is in *Testing* mode, Google expires the login after 7 days; run
+`jobradar auth` again when that happens. Before relying on the daily schedule, set the app's
+publishing status to *In production* (fine for personal use).
+
+**Test the parser without Gmail:** in Gmail open an alert → ⋮ → *Download message*, then
+`uv run jobradar parse-eml path/to/email.eml`.
+
+**What the read-only scope means:** Google can't limit access to one sender, so the scope
+allows reading the whole mailbox. The code only ever requests messages matching
+`from:jobalerts-noreply@linkedin.com newer_than:2d` (change it with `JOBRADAR_GMAIL_QUERY`).
+
 ## Design decisions
+
+- **Parse HTML first, plain text as a fallback.** The HTML has the workplace type ("Remote");
+  the plain text doesn't. If LinkedIn changes the HTML, the plain-text parser still works, and
+  if both find nothing the run logs a warning rather than guessing. Tests cover both paths
+  against a real alert email with tracking tokens and personal details removed.
+- **Tracking tokens are stripped from job links.** Alert links carry one-click login tokens.
+  Only `https://www.linkedin.com/jobs/view/<id>/` is stored.
+- **One bad email never stops the run.** Failures are logged and counted, not raised.
+- **No browser login during a scheduled run.** A missing or revoked token fails fast with
+  "run `jobradar auth`" instead of hanging.
 
 - **Dedupe before any LLM call.** The same job often arrives from several sources. Merging
   first means we pay for one extraction, not four. When copies merge, the one with a full
@@ -68,7 +113,8 @@ Jobs
 | Phase | What | Status |
 |---|---|---|
 | 0 | Skeleton, models, dedupe, rule-based scam check, tests, Docker, CI | ✅ |
-| 1 | Gmail API source: parse LinkedIn/Indeed alert emails into leads; store in Postgres | |
+| 1 | Gmail source: parse LinkedIn alert emails into leads | ✅ |
+| 1b | Store jobs in Postgres so each job is processed once across runs | |
 | 2 | LLM extraction to a schema (observed/inferred); enrich low-info leads from company APIs | |
 | 3 | LLM scam layer for subtle cases | |
 | 4 | Fit scoring against your CV, every reason backed by a CV line | |

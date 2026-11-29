@@ -4,8 +4,12 @@ Secrets (API keys, tokens) are never hard-coded. Phase 0 needs none of them:
 every field has a safe default so the dry run works out of the box.
 """
 
+from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from jobradar.sources.gmail import DEFAULT_QUERY
 
 
 class Settings(BaseSettings):
@@ -21,6 +25,12 @@ class Settings(BaseSettings):
     dedupe_similarity: float = Field(
         0.88, ge=0, le=1, description="How similar two leads must be to count as the same job"
     )
+
+    # Phase 1: Gmail (both files hold secrets and are git-ignored)
+    gmail_credentials_path: Path = Path("credentials.json")
+    gmail_token_path: Path = Path("token.json")
+    gmail_query: str = DEFAULT_QUERY
+    gmail_max_messages: int = Field(50, ge=1, le=500)
 
     # Filled in later phases
     gemini_api_key: str | None = None

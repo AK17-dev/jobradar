@@ -1,18 +1,26 @@
 """Command line entry point.
 
 jobradar run --dry-run          # sample data, no keys, no network
-jobradar run --dry-run --json   # same, machine-readable
+jobradar auth                   # one-time Gmail login (opens a browser)
+jobradar run                    # live: read job alerts from Gmail
+jobradar parse-eml FILE.eml     # test the parser on a downloaded email
+add --json to run/parse-eml for machine-readable output
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import logging
 import sys
+from pathlib import Path
 
-from jobradar.config import get_settings
+from jobradar.config import Settings, get_settings
 from jobradar.models import JobStatus, RunReport
 from jobradar.pipeline import run
 from jobradar.sources import SampleSource
+from jobradar.sources.gmail import GmailSource, build_service
+from jobradar.sources.linkedin_email import parse_alert_email
 
 _LABEL = {
     JobStatus.DIGEST: "DIGEST",
@@ -33,7 +41,9 @@ def _print_report(report: RunReport) -> None:
         lead = job.lead
         scam = f"scam {job.scam.probability:.0%}" if job.scam else ""
         merged = f"  (+{len(lead.also_seen_at)} duplicate)" if lead.also_seen_at else ""
-        print(f"  [{_LABEL[job.status]:<8}] {lead.title} | {lead.company}  {scam}{merged}")
+        place = ", ".join(filter(None, [lead.location, lead.workplace]))
+        place = f" ({place})" if place else ""
+        print(f"  [{_LABEL[job.status]:<8}] {lead.title} | {lead.company}{place}  {scam}{merged}")
         if job.status == JobStatus.BLOCKED and job.scam:
             for flag in job.scam.flags:
                 print(f"               x {flag.message}")
@@ -44,23 +54,62 @@ def _print_report(report: RunReport) -> None:
     )
 
 
+def _gmail_source(settings: Settings, interactive: bool = False) -> GmailSource:
+    service = build_service(
+        settings.gmail_credentials_path, settings.gmail_token_path, interactive=interactive
+    )
+    return GmailSource(service, settings.gmail_query, settings.gmail_max_messages)
+
+
 def main(argv: list[str] | None = None) -> int:
+    # Windows consoles can't always print emoji in company names; never crash on that.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+
     parser = argparse.ArgumentParser(prog="jobradar")
     sub = parser.add_subparsers(dest="command", required=True)
-    run_p = sub.add_parser("run", help="Run the pipeline once")
-    run_p.add_argument("--dry-run", action="store_true", help="Use sample data (Phase 0 default)")
-    run_p.add_argument("--json", action="store_true", help="Print the full report as JSON")
-    args = parser.parse_args(argv)
 
-    if args.command == "run":
-        if not args.dry_run:
-            print("Live sources arrive in Phase 1. Use --dry-run for now.", file=sys.stderr)
-            return 2
-        report = run([SampleSource()], get_settings())
+    run_p = sub.add_parser("run", help="Run the pipeline once")
+    run_p.add_argument("--dry-run", action="store_true", help="Use sample data, no Gmail")
+    run_p.add_argument("--json", action="store_true", help="Print the full report as JSON")
+
+    sub.add_parser("auth", help="Log in to Gmail once and save token.json")
+
+    eml_p = sub.add_parser("parse-eml", help="Parse a downloaded LinkedIn alert email")
+    eml_p.add_argument("file", type=Path)
+    eml_p.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    settings = get_settings()
+
+    if args.command == "auth":
+        _gmail_source(settings, interactive=True)
+        print(f"Gmail connected. Token saved to {settings.gmail_token_path}")
+        return 0
+
+    if args.command == "parse-eml":
+        leads = parse_alert_email(args.file.read_bytes())
         if args.json:
-            print(report.model_dump_json(indent=2))
+            print(json.dumps([lead.model_dump(mode="json") for lead in leads], indent=2))
         else:
-            _print_report(report)
+            for lead in leads:
+                place = ", ".join(filter(None, [lead.location, lead.workplace]))
+                print(f"  {lead.title} | {lead.company} ({place})  {lead.url}")
+            print(f"\n{len(leads)} jobs found")
+        return 0 if leads else 1
+
+    # run
+    try:
+        source = SampleSource() if args.dry_run else _gmail_source(settings)
+    except (RuntimeError, FileNotFoundError) as err:
+        print(err, file=sys.stderr)
+        return 2
+    report = run([source], settings)
+    if args.json:
+        print(report.model_dump_json(indent=2))
+    else:
+        _print_report(report)
     return 0
 
 
