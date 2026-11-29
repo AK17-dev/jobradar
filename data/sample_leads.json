@@ -1,0 +1,48 @@
+[
+  {
+    "source": "linkedin_email",
+    "source_id": "epe-fullstack",
+    "title": "Full Stack Engineer",
+    "company": "Electric Power Engineers",
+    "location": "Beirut"
+  },
+  {
+    "source": "linkedin_email",
+    "source_id": "epe-senior-swe",
+    "title": "Senior Software Engineer",
+    "company": "Electric Power Engineers",
+    "location": "Beirut"
+  },
+  {
+    "source": "careers_page",
+    "source_id": "epe-123",
+    "title": "Full-Stack Engineer",
+    "company": "Electric Power Engineers SAL",
+    "location": "Beirut, Lebanon",
+    "description": "Sample text for the dry run, not the real posting. We are looking for a full-stack engineer to build internal tools for power-system analysis. Stack: React, TypeScript, Node.js, PostgreSQL. 2+ years of experience."
+  },
+  {
+    "source": "sample",
+    "source_id": "lumen-ai-eng",
+    "title": "AI Engineer",
+    "company": "Lumen Labs",
+    "location": "Remote",
+    "description": "Fictional posting. Lumen Labs is hiring an AI Engineer for a fully remote team (EU hours). You will build RAG pipelines and LLM evals and ship features in Next.js / TypeScript. Python is a big plus, ideally 3+ years in production. Salary EUR 55-70k."
+  },
+  {
+    "source": "sample",
+    "source_id": "scam-1",
+    "title": "AI Assistant (No Experience Needed)",
+    "company": "GlobalTech Solutions",
+    "location": "Remote",
+    "description": "Fictional scam example. Earn big from home! No experience needed, $9,000/month. No interview needed. To start, pay a one-time training fee of $150. Contact our HR manager only on Telegram or email globaltech.hiring@gmail.com. Limited spots, reply within 24 hours!"
+  },
+  {
+    "source": "sample",
+    "source_id": "legit-gmail",
+    "title": "Junior Frontend Developer",
+    "company": "Small Studio",
+    "location": "Remote",
+    "description": "Fictional posting. Small design studio looking for a junior frontend developer comfortable with React and Tailwind. Part-time to start. Send your portfolio to smallstudio.jobs@gmail.com and we will reply within a week."
+  }
+]
